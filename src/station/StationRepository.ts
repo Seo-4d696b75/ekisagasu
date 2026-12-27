@@ -22,6 +22,7 @@ export class StationRepository {
 
   initialized: boolean = false
 
+  private readonly dataBaseURL: Promise<string>
   dataAPI: DataAPIOption | null = null
 
   stations: Map<number, Station> = new Map()
@@ -46,11 +47,20 @@ export class StationRepository {
     this.onStationCleared = onStationCleared
     this.onStationLoaded = onStationLoaded
 
-    // APIがコールドスタートのためWebApp起動時にウォームアップしておく
-    this.get(`${process.env.VITE_STATION_API_URL}/info`).then(info => {
-      logger.i("station api data version:", info)
+    // 起動時のウォームアップで取得したバージョンに揃え、CDNの古いキャッシュを避ける
+    const baseURL = process.env.VITE_DATA_BASE_URL
+    this.dataBaseURL = axios.get<{ data_version: number }>(
+      `${process.env.VITE_STATION_API_URL}/info`, { timeout: 5000 }
+    ).then(({ data }) => {
+      const version = data?.data_version
+      if (!Number.isInteger(version) || !/^\d{8}$/.test(String(version))) {
+        throw Error("invalid station data version")
+      }
+      logger.i("station api data version:", version)
+      return `${baseURL}@v${version}`
     }).catch(e => {
-      logger.w("fail to warm-up api by calling /api/info", e)
+      logger.w("failed to get station data version, using unversioned URL", e)
+      return baseURL
     })
   }
 
@@ -103,7 +113,7 @@ export class StationRepository {
       // API接続先の初期化
       this.dataAPI = {
         type: type,
-        baseURL: process.env.VITE_DATA_BASE_URL,
+        baseURL: await this.dataBaseURL,
       }
 
       // 内部情報の初期化
